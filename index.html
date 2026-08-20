@@ -6,6 +6,10 @@
 <title>Labour Room Readiness Assessment System - Udaipur</title>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore-compat.js"></script>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 :root{
@@ -301,6 +305,9 @@ tbody tr:hover{background:#fafafa}
 </style>
 </head>
 <body>
+<div id="fbErrorBanner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:9999;background:#c0392b;color:#fff;text-align:center;padding:8px 12px;font-size:.85rem;font-family:sans-serif">
+  ⚠️ Database connection issue — data may not load. Check internet connection, or contact admin. <span id="fbErrorDetail" style="opacity:.85"></span>
+</div>
 
 <!-- LIGHTBOX -->
 <div id="lightbox">
@@ -654,8 +661,10 @@ tbody tr:hover{background:#fafafa}
         <select id="rDistrict" class="form-sel" onchange="loadReports()"><option value="">All Districts</option></select>
         <select id="rBlock" class="form-sel" onchange="loadReports()"><option value="">All Blocks</option></select>
         <select id="rType" class="form-sel" onchange="loadReports()"><option value="">All Types</option><option>PHC</option><option>CHC</option><option>SDH</option><option>DH</option></select>
+        <select id="rFacility" class="form-sel" onchange="loadReports()"><option value="">All Facilities</option></select>
         <button class="btn btn-s btn-sm" id="repPrintBtn" onclick="window.print()"><i class="fas fa-print"></i> Print</button>
         <button class="btn btn-g btn-sm" id="repExportBtn" onclick="exportReportCSV()"><i class="fas fa-download"></i> Export</button>
+        <button class="btn btn-g btn-sm hidden" id="repIndicatorExcelBtn" onclick="exportIndicatorExcel()"><i class="fas fa-file-excel"></i> Indicator-wise Excel</button>
       </div>
     </div>
     <div id="repReadonlyNotice" class="readonly-notice hidden">
@@ -935,28 +944,119 @@ const ROLE_BANNER_TEXT={
 };
 
 // ============================================================
-// DATABASE
+// FIREBASE SETUP (shared online database — replaces localStorage)
 // ============================================================
+const firebaseConfig={
+  apiKey:"AIzaSyBplnTStasA7nTAmreuTD4yeiJbHh6BKU8",
+  authDomain:"l-r-readiness-udr.firebaseapp.com",
+  projectId:"l-r-readiness-udr",
+  storageBucket:"l-r-readiness-udr.firebasestorage.app",
+  messagingSenderId:"878986309378",
+  appId:"1:878986309378:web:78209f5583fddb0d061c1b"
+};
+firebase.initializeApp(firebaseConfig);
+const fsdb=firebase.firestore();
+const fauth=firebase.auth();
+
+// In-memory caches kept in sync with Firestore in real time.
+// All existing app code keeps calling DB.getX()/saveX() exactly like before —
+// these just read/write the cache instantly while Firestore syncs in the background.
+let _usersCache=[],_assessmentsCache=[],_facilitiesCache=[],_photosCache={};
+let _fbReady=false;
+let _onFirstSync=null;
+
+function _clean(obj){return JSON.parse(JSON.stringify(obj))} // strips undefined/functions
+
+function _syncArrayCollection(collectionName,newArray,oldCacheArray){
+  const newIds=new Set(newArray.map(r=>r.id));
+  const oldIds=new Set(oldCacheArray.map(r=>r.id));
+  const batch=fsdb.batch();
+  newArray.forEach(rec=>{batch.set(fsdb.collection(collectionName).doc(String(rec.id)),_clean(rec))});
+  oldIds.forEach(id=>{if(!newIds.has(id))batch.delete(fsdb.collection(collectionName).doc(String(id)))});
+  batch.commit().catch(e=>console.error('Firestore sync error ['+collectionName+']:',e));
+}
+
+function showFirebaseConnError(detail){
+  const banner=document.getElementById('fbErrorBanner');
+  const det=document.getElementById('fbErrorDetail');
+  if(banner){banner.style.display='block';if(det)det.textContent='('+detail+')'}
+}
+
+function initFirebaseSync(onFirstSync){
+  _onFirstSync=onFirstSync;
+  fauth.signInAnonymously().catch(e=>{
+    console.error('Firebase auth error:',e);
+    showFirebaseConnError(e.code||e.message);
+    alert('डेटाबेस से कनेक्ट नहीं हो पाया। Firebase console में Authentication > Sign-in method > Anonymous को Enable करें।');
+  });
+  fauth.onAuthStateChanged(user=>{
+    if(!user)return;
+    const loaded={u:false,a:false,f:false,p:false};
+    const checkReady=()=>{
+      if(loaded.u&&loaded.a&&loaded.f&&loaded.p&&!_fbReady){_fbReady=true;_onFirstSync&&_onFirstSync()}
+    };
+    fsdb.collection('users').onSnapshot(snap=>{
+      _usersCache=snap.docs.map(d=>({id:d.id,...d.data()}));loaded.u=true;checkReady();_refreshLiveViews();
+    },e=>{console.error('users listen error',e);showFirebaseConnError('users: '+e.code)});
+    fsdb.collection('assessments').onSnapshot(snap=>{
+      _assessmentsCache=snap.docs.map(d=>({id:d.id,...d.data()}));loaded.a=true;checkReady();_refreshLiveViews();
+    },e=>{console.error('assessments listen error',e);showFirebaseConnError('assessments: '+e.code)});
+    fsdb.collection('facilities').onSnapshot(snap=>{
+      _facilitiesCache=snap.docs.map(d=>({id:d.id,...d.data()}));loaded.f=true;checkReady();_refreshLiveViews();
+    },e=>{console.error('facilities listen error',e);showFirebaseConnError('facilities: '+e.code)});
+    fsdb.collection('photos').onSnapshot(snap=>{
+      const map={};snap.docs.forEach(d=>{map[d.id]=d.data().photos||[]});_photosCache=map;loaded.p=true;checkReady();
+    },e=>{console.error('photos listen error',e);showFirebaseConnError('photos: '+e.code)});
+  });
+}
+
+// Re-render whatever screen is currently visible whenever new data arrives
+// from Firestore (e.g. another user just submitted an assessment elsewhere).
+function _refreshLiveViews(){
+  if(!_fbReady)return; // don't fire during the very first load
+  const cu=DB.getCurrentUser();if(!cu)return;
+  try{
+    const activePage=document.querySelector('.page.active');
+    const pid=activePage&&activePage.id;
+    if(pid==='page-dashboard'&&typeof loadDashboard==='function')loadDashboard();
+    if(pid==='page-reports'&&typeof loadReports==='function')loadReports();
+    if(pid==='page-admin'){
+      if(typeof renderUsersTable==='function')renderUsersTable();
+      if(typeof renderFacilitiesTable==='function')renderFacilitiesTable();
+      if(typeof renderDataTable==='function')renderDataTable();
+    }
+  }catch(e){console.warn('live refresh skipped:',e)}
+}
+
 const DB={
-  getUsers(){return JSON.parse(localStorage.getItem('lr_users')||'[]')},
-  saveUsers(u){localStorage.setItem('lr_users',JSON.stringify(u))},
-  getAssessments(){return JSON.parse(localStorage.getItem('lr_assessments')||'[]')},
-  saveAssessments(a){localStorage.setItem('lr_assessments',JSON.stringify(a))},
-  getFacilities(){return JSON.parse(localStorage.getItem('lr_facilities')||'[]')},
-  saveFacilities(f){localStorage.setItem('lr_facilities',JSON.stringify(f))},
+  getUsers(){return _usersCache},
+  saveUsers(u){_syncArrayCollection('users',u,_usersCache);_usersCache=u},
+  getAssessments(){return _assessmentsCache},
+  saveAssessments(a){_syncArrayCollection('assessments',a,_assessmentsCache);_assessmentsCache=a},
+  getFacilities(){return _facilitiesCache},
+  saveFacilities(f){_syncArrayCollection('facilities',f,_facilitiesCache);_facilitiesCache=f},
+  // current logged-in user stays per-device (sessionStorage) — this is correct as-is,
+  // every user should log in on their own device.
   getCurrentUser(){return JSON.parse(sessionStorage.getItem('lr_cu')||'null')},
   setCurrentUser(u){sessionStorage.setItem('lr_cu',JSON.stringify(u))},
   clearCurrentUser(){sessionStorage.removeItem('lr_cu')}
 };
 
-// Photo storage (separate key to keep main data lean)
+// Photo storage — separate Firestore collection, one doc per assessment.
+// Note: Firestore documents have a 1MiB limit, same practical ceiling as before.
 const PhotoDB={
-  get(assessmentId){return JSON.parse(localStorage.getItem('lr_photos_'+assessmentId)||'[]')},
+  get(assessmentId){return _photosCache[assessmentId]||[]},
   save(assessmentId,photos){
-    try{localStorage.setItem('lr_photos_'+assessmentId,JSON.stringify(photos));return true}
-    catch(e){console.warn('Photo storage full:',e);return false}
+    const approxSize=JSON.stringify(photos).length;
+    if(approxSize>900000){console.warn('Photo payload near Firestore 1MB doc limit:',approxSize);return false}
+    _photosCache[assessmentId]=photos;
+    fsdb.collection('photos').doc(String(assessmentId)).set({photos}).catch(e=>console.error('photo save error',e));
+    return true;
   },
-  delete(assessmentId){localStorage.removeItem('lr_photos_'+assessmentId)}
+  delete(assessmentId){
+    delete _photosCache[assessmentId];
+    fsdb.collection('photos').doc(String(assessmentId)).delete().catch(e=>console.error('photo delete error',e));
+  }
 };
 
 // ============================================================
@@ -1236,6 +1336,8 @@ function initApp(user){
   const repPrint=document.getElementById('repPrintBtn');const repExport=document.getElementById('repExportBtn');
   if(repPrint)repPrint.classList.toggle('hidden',!perms.showPrintOnReports);
   if(repExport)repExport.classList.toggle('hidden',!perms.showExportOnReports);
+  const repIndExcel=document.getElementById('repIndicatorExcelBtn');
+  if(repIndExcel)repIndExcel.classList.toggle('hidden',cu.role!=='admin');
   buildChecklistTable('tbl-B',ITEMS_B,'B',['Yes','Partial','No']);
   buildMedTable();buildEquipTable();buildConsumTable();
   buildChecklistTable('tbl-F',ITEMS_F,'F',['Always','Sometimes','No']);
@@ -1448,7 +1550,9 @@ let distChart,secChart;
 let allDashData=[];
 
 function loadDashboard(){
-  allDashData=getRoleFilteredAssessments(true);
+  try{
+    allDashData=getRoleFilteredAssessments(true);
+  }catch(e){console.error('[Dashboard] failed to load assessments:',e);allDashData=[]}
   const cu=DB.getCurrentUser();
   const lbl=document.getElementById('dashScopeLabel');
   if(lbl){
@@ -1485,22 +1589,28 @@ function renderDashboard(data){
   const avg=data.length?Math.round(scores.reduce((a,b)=>a+b,0)/data.length):0;
 
   // Count improved facilities
-  const allAssessments=getRoleFilteredAssessments(false);
-  const impData=getImprovementData(allAssessments);
-  const improved=impData.filter(i=>i.delta!==null&&i.delta>0).length;
+  let allAssessments=[],impData=[],improved=0;
+  try{
+    allAssessments=getRoleFilteredAssessments(false);
+    impData=getImprovementData(allAssessments);
+    improved=impData.filter(i=>i.delta!==null&&i.delta>0).length;
+  }catch(e){console.error('[Dashboard] improvement calc failed:',e)}
 
-  document.getElementById('d-total').textContent=data.length;
-  document.getElementById('d-good').textContent=scores.filter(s=>s>=75).length;
-  document.getElementById('d-avg').textContent=avg+'%';
-  document.getElementById('d-crit').textContent=scores.filter(s=>s<50).length;
-  document.getElementById('d-improved').textContent=improved;
-  document.getElementById('d-deliv').textContent=data.reduce((s,a)=>s+parseInt(a.sectionH?.d2||0),0);
+  try{
+    document.getElementById('d-total').textContent=data.length;
+    document.getElementById('d-good').textContent=scores.filter(s=>s>=75).length;
+    document.getElementById('d-avg').textContent=avg+'%';
+    document.getElementById('d-crit').textContent=scores.filter(s=>s<50).length;
+    document.getElementById('d-improved').textContent=improved;
+    document.getElementById('d-deliv').textContent=data.reduce((s,a)=>s+parseInt(a.sectionH?.d2||0),0);
+  }catch(e){console.error('[Dashboard] stat cards failed:',e)}
 
-  renderSecPerfGrid(data);
-  renderImprovementTracker(allAssessments,data);
-  renderDistChart(data);renderSecChart(data);
-  renderDashTable(data,impData);
-  renderGaps(data);
+  try{renderSecPerfGrid(data)}catch(e){console.error('[Dashboard] section perf grid failed:',e)}
+  try{renderImprovementTracker(allAssessments,data)}catch(e){console.error('[Dashboard] improvement tracker failed:',e)}
+  try{renderDistChart(data)}catch(e){console.error('[Dashboard] distribution chart failed:',e)}
+  try{renderSecChart(data)}catch(e){console.error('[Dashboard] section chart failed:',e)}
+  try{renderDashTable(data,impData)}catch(e){console.error('[Dashboard] facility table failed:',e)}
+  try{renderGaps(data)}catch(e){console.error('[Dashboard] gap analysis failed:',e)}
 }
 
 function renderSecPerfGrid(data){
@@ -1764,7 +1874,18 @@ function loadReports(){
   if(dist&&perms.dataScope==='all')data=data.filter(a=>a.district===dist);
   if(block)data=data.filter(a=>a.block===block);
   if(type)data=data.filter(a=>a.facilityType===type);
+  populateReportFacilityFilter(data);
+  const fac=document.getElementById('rFacility')?.value;
+  if(fac)data=data.filter(a=>a.facilityName===fac);
   renderRepSecCards(data);renderRepTypeChart(data);renderRepTopChart(data);renderRepFacChart(data);renderRepGaps(data);renderRepSvcGrid(data);
+}
+
+function populateReportFacilityFilter(data){
+  const el=document.getElementById('rFacility');if(!el)return;
+  const current=el.value;
+  const names=[...new Set(data.map(a=>a.facilityName).filter(Boolean))].sort();
+  el.innerHTML='<option value="">All Facilities</option>'+names.map(n=>`<option${n===current?' selected':''}>${n}</option>`).join('');
+  if(current&&!names.includes(current))el.value='';
 }
 
 function renderRepSecCards(data){
@@ -1940,6 +2061,71 @@ function exportAllData(){
   const rows=data.map(a=>{const photos=PhotoDB.get(a.id);return[a.id,a.facilityName,a.facilityType,a.district,a.block,a.visitDate,a.assessorName,a.scores?.B?.pct||0,a.scores?.D?.pct||0,a.scores?.E?.pct||0,a.scores?.F?.pct||0,a.scores?.G?.pct||0,a.scores?.overall||0,a.sectionH?.d1||0,a.sectionH?.d2||0,a.sectionH?.cs2||0,a.sectionH?.pph||0,a.sectionH?.ecl||0,a.sectionH?.md||0,photos.filter(p=>p).length,a.photos?.remarks||'',a.submittedAt].map(v=>`"${v}"`).join(',')});
   downloadCSV([hdr.join(','),...rows].join('\n'),'LR_All_Data');
 }
+
+// ============================================================
+// INDICATOR-WISE EXCEL REPORT (Admin only) — Reports page
+// One row per assessment per indicator, split into a sheet per section,
+// plus a Master sheet (facility/date/assessor) and a Scores sheet (section % / overall %).
+// ============================================================
+function exportIndicatorExcel(){
+  const cu=DB.getCurrentUser();
+  if(!cu||cu.role!=='admin'){alert('Indicator-wise Excel report is available to System Administrator only.');return}
+  const data=DB.getAssessments();
+  if(!data.length){alert('No assessment data available to export.');return}
+
+  const common=a=>({
+    'Assessment ID':a.id,'Facility':a.facilityName,'Facility Type':a.facilityType,
+    'District':a.district,'Block':a.block,'Visit Date':a.visitDate,
+    'Assessment Type':a.assessmentType,'Assessor':a.assessorName,'Submitted At':a.submittedAt
+  });
+
+  // --- Section B: Infrastructure (single Yes/Partial/No per indicator) ---
+  const rowsB=[];
+  data.forEach(a=>{ITEMS_B.forEach(it=>{rowsB.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Status':a.sectionB?.[it.id]||''})})});
+
+  // --- Section D: Medicines (available / adequate stock / expiry checked) ---
+  const rowsD=[];
+  data.forEach(a=>{ITEMS_D.forEach(it=>{const v=a.sectionD?.[it.id]||{};rowsD.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Available':v.available||'','Adequate Stock':v.adequateStock||'','Expiry Checked':v.expiryChecked||''})})});
+
+  // --- Section E1: Equipment (available / functional / remarks) ---
+  const rowsE1=[];
+  data.forEach(a=>{ITEMS_E1.forEach(it=>{const v=a.sectionE?.equipment?.[it.id]||{};rowsE1.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Available':v.available||'','Functional':v.functional||'','Remarks':v.remarks||''})})});
+
+  // --- Section E2: Consumables (available / adequate stock) ---
+  const rowsE2=[];
+  data.forEach(a=>{ITEMS_E2.forEach(it=>{const v=a.sectionE?.consumables?.[it.id]||{};rowsE2.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Available':v.available||'','Adequate Stock':v.adequateStock||''})})});
+
+  // --- Section F: Practices (single Always/Sometimes/No per indicator) ---
+  const rowsF=[];
+  data.forEach(a=>{ITEMS_F.forEach(it=>{rowsF.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Status':a.sectionF?.[it.id]||''})})});
+
+  // --- Section G: Documentation (single Yes/Partial/No per indicator) ---
+  const rowsG=[];
+  data.forEach(a=>{ITEMS_G.forEach(it=>{rowsG.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Status':a.sectionG?.[it.id]||''})})});
+
+  // --- Master sheet: one row per assessment ---
+  const rowsMaster=data.map(a=>({...common(a),'Overall Score %':a.scores?.overall||0,'Submitted By':a.submittedByName||''}));
+
+  // --- Scores sheet: section-wise % per assessment ---
+  const rowsScores=data.map(a=>({
+    'Assessment ID':a.id,'Facility':a.facilityName,'District':a.district,'Block':a.block,'Visit Date':a.visitDate,
+    'Infrastructure %':a.scores?.B?.pct||0,'Medicines %':a.scores?.D?.pct||0,'Equipment/Consumables %':a.scores?.E?.pct||0,
+    'Practices %':a.scores?.F?.pct||0,'Documentation %':a.scores?.G?.pct||0,'Overall %':a.scores?.overall||0
+  }));
+
+  const wb=XLSX.utils.book_new();
+  const addSheet=(rows,name)=>{const ws=XLSX.utils.json_to_sheet(rows);XLSX.utils.book_append_sheet(wb,ws,name)};
+  addSheet(rowsMaster,'Master');
+  addSheet(rowsScores,'Scores');
+  addSheet(rowsB,'B_Infrastructure');
+  addSheet(rowsD,'D_Medicines');
+  addSheet(rowsE1,'E1_Equipment');
+  addSheet(rowsE2,'E2_Consumables');
+  addSheet(rowsF,'F_Practices');
+  addSheet(rowsG,'G_Documentation');
+
+  XLSX.writeFile(wb,`LR_Indicator_Report_${new Date().toISOString().split('T')[0]}.xlsx`);
+}
 function downloadCSV(csv,fn){const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${fn}_${new Date().toISOString().split('T')[0]}.csv`;a.click()}
 
 function closeModal(id){document.getElementById(id).classList.add('hidden')}
@@ -1956,9 +2142,21 @@ function showAlert(cid,msg,cls){
 // STARTUP
 // ============================================================
 window.addEventListener('DOMContentLoaded',()=>{
-  seedData();
-  const cu=DB.getCurrentUser();
-  if(cu){const stillValid=DB.getUsers().find(u=>u.id===cu.id&&u.status==='active');if(stillValid)initApp(stillValid);else DB.clearCurrentUser()}
+  const loginBox=document.querySelector('.login-box');
+  let connMsg=null;
+  if(loginBox){
+    connMsg=document.createElement('div');
+    connMsg.id='fbConnMsg';
+    connMsg.style.cssText='text-align:center;color:#0277bd;font-size:.8rem;margin-bottom:10px';
+    connMsg.textContent='⏳ ऑनलाइन डेटाबेस से कनेक्ट हो रहा है...';
+    loginBox.prepend(connMsg);
+  }
+  initFirebaseSync(()=>{
+    if(connMsg)connMsg.remove();
+    seedData(); // only actually seeds if the shared Firestore DB is empty (first-ever run)
+    const cu=DB.getCurrentUser();
+    if(cu){const stillValid=DB.getUsers().find(u=>u.id===cu.id&&u.status==='active');if(stillValid)initApp(stillValid);else DB.clearCurrentUser()}
+  });
 });
 </script>
 </body>
