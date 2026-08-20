@@ -6,6 +6,7 @@
 <title>Labour Room Readiness Assessment System - Udaipur</title>
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore-compat.js"></script>
@@ -657,8 +658,10 @@ tbody tr:hover{background:#fafafa}
         <select id="rDistrict" class="form-sel" onchange="loadReports()"><option value="">All Districts</option></select>
         <select id="rBlock" class="form-sel" onchange="loadReports()"><option value="">All Blocks</option></select>
         <select id="rType" class="form-sel" onchange="loadReports()"><option value="">All Types</option><option>PHC</option><option>CHC</option><option>SDH</option><option>DH</option></select>
+        <select id="rFacility" class="form-sel" onchange="loadReports()"><option value="">All Facilities</option></select>
         <button class="btn btn-s btn-sm" id="repPrintBtn" onclick="window.print()"><i class="fas fa-print"></i> Print</button>
         <button class="btn btn-g btn-sm" id="repExportBtn" onclick="exportReportCSV()"><i class="fas fa-download"></i> Export</button>
+        <button class="btn btn-g btn-sm hidden" id="repIndicatorExcelBtn" onclick="exportIndicatorExcel()"><i class="fas fa-file-excel"></i> Indicator-wise Excel</button>
       </div>
     </div>
     <div id="repReadonlyNotice" class="readonly-notice hidden">
@@ -1323,6 +1326,8 @@ function initApp(user){
   const repPrint=document.getElementById('repPrintBtn');const repExport=document.getElementById('repExportBtn');
   if(repPrint)repPrint.classList.toggle('hidden',!perms.showPrintOnReports);
   if(repExport)repExport.classList.toggle('hidden',!perms.showExportOnReports);
+  const repIndExcel=document.getElementById('repIndicatorExcelBtn');
+  if(repIndExcel)repIndExcel.classList.toggle('hidden',cu.role!=='admin');
   buildChecklistTable('tbl-B',ITEMS_B,'B',['Yes','Partial','No']);
   buildMedTable();buildEquipTable();buildConsumTable();
   buildChecklistTable('tbl-F',ITEMS_F,'F',['Always','Sometimes','No']);
@@ -1851,7 +1856,18 @@ function loadReports(){
   if(dist&&perms.dataScope==='all')data=data.filter(a=>a.district===dist);
   if(block)data=data.filter(a=>a.block===block);
   if(type)data=data.filter(a=>a.facilityType===type);
+  populateReportFacilityFilter(data);
+  const fac=document.getElementById('rFacility')?.value;
+  if(fac)data=data.filter(a=>a.facilityName===fac);
   renderRepSecCards(data);renderRepTypeChart(data);renderRepTopChart(data);renderRepFacChart(data);renderRepGaps(data);renderRepSvcGrid(data);
+}
+
+function populateReportFacilityFilter(data){
+  const el=document.getElementById('rFacility');if(!el)return;
+  const current=el.value;
+  const names=[...new Set(data.map(a=>a.facilityName).filter(Boolean))].sort();
+  el.innerHTML='<option value="">All Facilities</option>'+names.map(n=>`<option${n===current?' selected':''}>${n}</option>`).join('');
+  if(current&&!names.includes(current))el.value='';
 }
 
 function renderRepSecCards(data){
@@ -2026,6 +2042,71 @@ function exportAllData(){
   const hdr=['ID','Facility','Type','District','Block','Date','Assessor','Infra%','Med%','Equip%','Practice%','Doc%','Overall%','Deliveries_Month','Deliveries_YTD','CSection_YTD','PPH','Eclampsia','MatDeaths','Photos','Remarks','SubmittedAt'];
   const rows=data.map(a=>{const photos=PhotoDB.get(a.id);return[a.id,a.facilityName,a.facilityType,a.district,a.block,a.visitDate,a.assessorName,a.scores?.B?.pct||0,a.scores?.D?.pct||0,a.scores?.E?.pct||0,a.scores?.F?.pct||0,a.scores?.G?.pct||0,a.scores?.overall||0,a.sectionH?.d1||0,a.sectionH?.d2||0,a.sectionH?.cs2||0,a.sectionH?.pph||0,a.sectionH?.ecl||0,a.sectionH?.md||0,photos.filter(p=>p).length,a.photos?.remarks||'',a.submittedAt].map(v=>`"${v}"`).join(',')});
   downloadCSV([hdr.join(','),...rows].join('\n'),'LR_All_Data');
+}
+
+// ============================================================
+// INDICATOR-WISE EXCEL REPORT (Admin only) — Reports page
+// One row per assessment per indicator, split into a sheet per section,
+// plus a Master sheet (facility/date/assessor) and a Scores sheet (section % / overall %).
+// ============================================================
+function exportIndicatorExcel(){
+  const cu=DB.getCurrentUser();
+  if(!cu||cu.role!=='admin'){alert('Indicator-wise Excel report is available to System Administrator only.');return}
+  const data=DB.getAssessments();
+  if(!data.length){alert('No assessment data available to export.');return}
+
+  const common=a=>({
+    'Assessment ID':a.id,'Facility':a.facilityName,'Facility Type':a.facilityType,
+    'District':a.district,'Block':a.block,'Visit Date':a.visitDate,
+    'Assessment Type':a.assessmentType,'Assessor':a.assessorName,'Submitted At':a.submittedAt
+  });
+
+  // --- Section B: Infrastructure (single Yes/Partial/No per indicator) ---
+  const rowsB=[];
+  data.forEach(a=>{ITEMS_B.forEach(it=>{rowsB.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Status':a.sectionB?.[it.id]||''})})});
+
+  // --- Section D: Medicines (available / adequate stock / expiry checked) ---
+  const rowsD=[];
+  data.forEach(a=>{ITEMS_D.forEach(it=>{const v=a.sectionD?.[it.id]||{};rowsD.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Available':v.available||'','Adequate Stock':v.adequateStock||'','Expiry Checked':v.expiryChecked||''})})});
+
+  // --- Section E1: Equipment (available / functional / remarks) ---
+  const rowsE1=[];
+  data.forEach(a=>{ITEMS_E1.forEach(it=>{const v=a.sectionE?.equipment?.[it.id]||{};rowsE1.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Available':v.available||'','Functional':v.functional||'','Remarks':v.remarks||''})})});
+
+  // --- Section E2: Consumables (available / adequate stock) ---
+  const rowsE2=[];
+  data.forEach(a=>{ITEMS_E2.forEach(it=>{const v=a.sectionE?.consumables?.[it.id]||{};rowsE2.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Available':v.available||'','Adequate Stock':v.adequateStock||''})})});
+
+  // --- Section F: Practices (single Always/Sometimes/No per indicator) ---
+  const rowsF=[];
+  data.forEach(a=>{ITEMS_F.forEach(it=>{rowsF.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Status':a.sectionF?.[it.id]||''})})});
+
+  // --- Section G: Documentation (single Yes/Partial/No per indicator) ---
+  const rowsG=[];
+  data.forEach(a=>{ITEMS_G.forEach(it=>{rowsG.push({...common(a),'Indicator ID':it.id,'Indicator':it.label,'Status':a.sectionG?.[it.id]||''})})});
+
+  // --- Master sheet: one row per assessment ---
+  const rowsMaster=data.map(a=>({...common(a),'Overall Score %':a.scores?.overall||0,'Submitted By':a.submittedByName||''}));
+
+  // --- Scores sheet: section-wise % per assessment ---
+  const rowsScores=data.map(a=>({
+    'Assessment ID':a.id,'Facility':a.facilityName,'District':a.district,'Block':a.block,'Visit Date':a.visitDate,
+    'Infrastructure %':a.scores?.B?.pct||0,'Medicines %':a.scores?.D?.pct||0,'Equipment/Consumables %':a.scores?.E?.pct||0,
+    'Practices %':a.scores?.F?.pct||0,'Documentation %':a.scores?.G?.pct||0,'Overall %':a.scores?.overall||0
+  }));
+
+  const wb=XLSX.utils.book_new();
+  const addSheet=(rows,name)=>{const ws=XLSX.utils.json_to_sheet(rows);XLSX.utils.book_append_sheet(wb,ws,name)};
+  addSheet(rowsMaster,'Master');
+  addSheet(rowsScores,'Scores');
+  addSheet(rowsB,'B_Infrastructure');
+  addSheet(rowsD,'D_Medicines');
+  addSheet(rowsE1,'E1_Equipment');
+  addSheet(rowsE2,'E2_Consumables');
+  addSheet(rowsF,'F_Practices');
+  addSheet(rowsG,'G_Documentation');
+
+  XLSX.writeFile(wb,`LR_Indicator_Report_${new Date().toISOString().split('T')[0]}.xlsx`);
 }
 function downloadCSV(csv,fn){const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`${fn}_${new Date().toISOString().split('T')[0]}.csv`;a.click()}
 
