@@ -1337,7 +1337,7 @@ function initApp(user){
   if(repPrint)repPrint.classList.toggle('hidden',!perms.showPrintOnReports);
   if(repExport)repExport.classList.toggle('hidden',!perms.showExportOnReports);
   const repIndExcel=document.getElementById('repIndicatorExcelBtn');
-  if(repIndExcel)repIndExcel.classList.toggle('hidden',cu.role!=='admin');
+  if(repIndExcel)repIndExcel.classList.toggle('hidden',user.role!=='admin');
   buildChecklistTable('tbl-B',ITEMS_B,'B',['Yes','Partial','No']);
   buildMedTable();buildEquipTable();buildConsumTable();
   buildChecklistTable('tbl-F',ITEMS_F,'F',['Always','Sometimes','No']);
@@ -1390,6 +1390,7 @@ function showPage(pg){
   const nbEl=document.getElementById('nb-'+pg);if(nbEl)nbEl.classList.add('active');
   window.scrollTo(0,0);
   if(pg==='reports')loadReports();
+  if(pg==='dashboard')loadDashboard();
   if(pg==='assessment')resetAssessment();
   if(pg==='admin'){renderUsersTable();renderFacilitiesTable();renderDataTable()}
 }
