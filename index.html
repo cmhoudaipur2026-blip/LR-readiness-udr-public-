@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Labour Room Readiness Assessment System - Udaipur</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1a237e">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LR Sajjata">
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -252,6 +259,7 @@ tbody tr:hover{background:#fafafa}
 .btn-r{background:var(--danger);color:white}.btn-r:hover{background:#8e0000}
 .btn-o{background:var(--warn);color:white}.btn-o:hover{background:#e65100}
 .btn-i{background:var(--info);color:white}.btn-i:hover{background:#01579b}
+.btn-w{background:#7b1fa2;color:white}.btn-w:hover{background:#4a148c}
 .btn-sm{padding:5px 9px;font-size:.75rem}
 .btn-lg{padding:11px 22px;font-size:.92rem}
 .btn-bl{width:100%;justify-content:center}
@@ -379,6 +387,7 @@ tbody tr:hover{background:#fafafa}
 
   <!-- DASHBOARD -->
   <div id="page-dashboard" class="page active">
+    <div id="revisionBannerDash" style="display:none;margin-bottom:14px"></div>
     <div class="pg-header">
       <div>
         <h2 class="pg-title"><i class="fas fa-tachometer-alt"></i> Dashboard</h2>
@@ -443,6 +452,7 @@ tbody tr:hover{background:#fafafa}
       <span class="ls-badge" id="ls-OV" style="background:rgba(255,255,255,.3)">Overall: –</span>
     </div>
     <div class="form-wrap">
+      <div id="revisionBanner" style="display:none"></div>
       <div class="form-top">
         <h2><i class="fas fa-clipboard-check"></i> Labour Room Readiness Assessment</h2>
         <p>Complete all sections. Live score updates as you fill the form.</p>
@@ -808,6 +818,23 @@ tbody tr:hover{background:#fafafa}
     </div>
     <div class="modal-body" id="viewModalBody"></div>
     <div class="modal-ft"><button class="btn btn-s" onclick="closeModal('viewModal')">Close</button></div>
+  </div>
+</div>
+
+<!-- Grant Revision Modal (Admin only) -->
+<div id="revisionModal" class="modal-bg hidden">
+  <div class="modal-box">
+    <div class="modal-hd"><h3>Grant Revision Right</h3><button class="modal-x" onclick="closeModal('revisionModal')">&times;</button></div>
+    <div class="modal-body">
+      <p style="font-size:.85rem;color:#555;margin-bottom:12px" id="revisionModalInfo"></p>
+      <div class="f-group"><label>यूज़र चुनें जिसे revised असेसमेंट सबमिट करने का अधिकार देना है *</label>
+        <select class="f-ctrl" id="revisionUserSelect"><option value="">-- Select User --</option></select>
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn btn-s" onclick="closeModal('revisionModal')">Cancel</button>
+      <button class="btn btn-p" onclick="confirmGrantRevision()"><i class="fas fa-user-edit"></i> Grant Right</button>
+    </div>
   </div>
 </div>
 
@@ -1449,10 +1476,39 @@ function collectFormData(){
 // ============================================================
 // SUBMIT ASSESSMENT
 // ============================================================
+function validateAllIndicatorsAnswered(){
+  const groups={B:0,D:0,E:0,F:0,G:0};
+  let firstMissingSection=null;
+  const mark=sec=>{groups[sec]++;if(!firstMissingSection)firstMissingSection=sec};
+  ITEMS_B.forEach(it=>{if(!getRadio('B_'+it.id))mark('B')});
+  ITEMS_D.forEach(it=>{if(!getRadio(`D_${it.id}_av`)||!getRadio(`D_${it.id}_st`)||!getRadio(`D_${it.id}_ex`))mark('D')});
+  ITEMS_E1.forEach(it=>{if(!getRadio(`E1_${it.id}_av`)||!getRadio(`E1_${it.id}_fn`))mark('E')});
+  ITEMS_E2.forEach(it=>{if(!getRadio(`E2_${it.id}_av`)||!getRadio(`E2_${it.id}_st`))mark('E')});
+  ITEMS_F.forEach(it=>{if(!getRadio('F_'+it.id))mark('F')});
+  ITEMS_G.forEach(it=>{if(!getRadio('G_'+it.id))mark('G')});
+  const total=Object.values(groups).reduce((a,b)=>a+b,0);
+  return{total,groups,firstMissingSection};
+}
+
 function submitAssessment(){
   const facName=document.getElementById('aFacName').value.trim();
   const facType=document.getElementById('aFacType').value;
   if(!facName||!facType){showAlert('formAlert','Please complete Section A first','al-d');return}
+
+  const val=validateAllIndicatorsAnswered();
+  if(val.total>0){
+    const names={B:'Infrastructure',D:'Medicines',E:'Equipment/Consumables',F:'Practices',G:'Documentation'};
+    const parts=Object.entries(val.groups).filter(([k,v])=>v>0).map(([k,v])=>`${names[k]} में ${v}`);
+    showAlert('formAlert',`⚠️ असेसमेंट सबमिट नहीं हो सकता — कृपया हर सेक्शन के सभी indicator का जवाब दें। बाकी: ${parts.join(', ')}।`,'al-d');
+    if(val.firstMissingSection){
+      document.querySelectorAll('.f-section').forEach(s=>s.classList.remove('active'));
+      document.getElementById('fs-'+val.firstMissingSection).classList.add('active');
+      updateStepBar(val.firstMissingSection);
+      window.scrollTo(0,0);
+    }
+    return;
+  }
+
   const raw=collectFormData();const sc=computeScores(raw);const cu=DB.getCurrentUser();
 
   // Collect photo captions and remarks
@@ -1465,8 +1521,13 @@ function submitAssessment(){
     remarks:document.getElementById('overallRemarks').value
   };
 
+  const isRevision=!!activeRevisionId;
+  const assessments=DB.getAssessments();
+  const assessmentId=isRevision?activeRevisionId:'a'+Date.now();
+  const original=isRevision?assessments.find(a=>a.id===activeRevisionId):null;
+
   const assessment={
-    id:'a'+Date.now(),facilityName:facName,facilityType:facType,
+    id:assessmentId,facilityName:facName,facilityType:facType,
     district:document.getElementById('aDistrict').value,block:document.getElementById('aBlock').value,
     visitDate:document.getElementById('aDate').value,assessorName:document.getElementById('aAssessor').value,
     assessmentType:document.getElementById('aAssessType').value,
@@ -1485,11 +1546,25 @@ function submitAssessment(){
       nbr:document.getElementById('hNBR').value||0,md:document.getElementById('hMD').value||0,
       id2:document.getElementById('hID').value||0,sb:document.getElementById('hSB').value||0},
     photos:photoData,
-    scores:sc,submittedAt:new Date().toISOString(),submittedBy:cu?.id,submittedByName:cu?.name
+    scores:sc,
+    submittedAt:isRevision?(original?.submittedAt||new Date().toISOString()):new Date().toISOString(),
+    submittedBy:isRevision?original?.submittedBy:cu?.id,
+    submittedByName:isRevision?original?.submittedByName:cu?.name
   };
+  if(isRevision){
+    assessment.isRevised=true;
+    assessment.revisedAt=new Date().toISOString();
+    assessment.revisedBy=cu?.id;
+    assessment.revisedByName=cu?.name;
+    // revisionGrant consumed — remove it so it can't be revised again without a fresh grant
+  }
 
-  const assessments=DB.getAssessments();
-  assessments.unshift(assessment);
+  if(isRevision){
+    const idx=assessments.findIndex(a=>a.id===assessmentId);
+    if(idx!==-1)assessments[idx]=assessment;else assessments.unshift(assessment);
+  }else{
+    assessments.unshift(assessment);
+  }
   DB.saveAssessments(assessments);
 
   // Save photos separately (large data)
@@ -1500,13 +1575,15 @@ function submitAssessment(){
 
   const btn=document.querySelector('button[onclick="submitAssessment()"]');
   if(btn){btn.disabled=true;btn.innerHTML='<i class="fas fa-check"></i> Submitted!'}
-  showAlert('formAlert','✅ Assessment submitted successfully! '+(uploadedPhotos.filter(p=>p).length>0?uploadedPhotos.filter(p=>p).length+' photo(s) saved.':''),'al-s');
+  showAlert('formAlert',(isRevision?'✅ Revised assessment सबमिट हो गया! ':'✅ Assessment submitted successfully! ')+(uploadedPhotos.filter(p=>p).length>0?uploadedPhotos.filter(p=>p).length+' photo(s) saved.':''),'al-s');
 
+  activeRevisionId=null;
   const perms=getPerms();if(perms.canViewAdmin)renderDataTable();
   setTimeout(()=>{loadDashboard();showPage('dashboard')},2000);
 }
 
 function resetAssessment(){
+  activeRevisionId=null;
   document.getElementById('aFacType').value='';document.getElementById('aAssessType').value='';
   document.querySelectorAll('#page-assessment input[type="radio"]').forEach(r=>r.checked=false);
   document.querySelectorAll('#page-assessment input[type="number"]').forEach(i=>i.value='');
@@ -1520,6 +1597,7 @@ function resetAssessment(){
   document.getElementById('formAlert').innerHTML='';
   const btn=document.querySelector('button[onclick="submitAssessment()"]');
   if(btn){btn.disabled=false;btn.innerHTML='<i class="fas fa-save"></i> Submit Assessment'}
+  renderRevisionBanner();
 }
 
 // ============================================================
@@ -1564,6 +1642,7 @@ function loadDashboard(){
   }
   populateFilters(allDashData);
   renderDashboard(allDashData);
+  try{renderRevisionBanner()}catch(e){console.error('[Dashboard] revision banner failed:',e)}
 }
 
 function populateFilters(data){
@@ -1957,7 +2036,8 @@ function renderDataTable(){
     const ov=a.scores?.overall||0;
     const photos=PhotoDB.get(a.id);
     const photoCount=photos.filter(p=>p).length;
-    return `<tr class="data-row"><td><strong>${a.facilityName||'-'}</strong></td><td>${a.facilityType||'-'}</td><td>${a.block||'-'}</td><td>${a.visitDate||'-'}</td><td>${a.assessorName||'-'}</td><td class="${scoreCls(ov)}">${ov}%</td><td><span style="font-size:.75rem;color:${photoCount>0?'#2e7d32':'#bbb'}">${photoCount>0?'📷 '+photoCount:'None'}</span></td><td><button class="btn btn-i btn-sm" onclick="viewAssessment('${a.id}')"><i class="fas fa-eye"></i></button> <button class="btn btn-o btn-sm" onclick="copyAssessment('${a.id}')"><i class="fas fa-copy"></i></button> <button class="btn btn-r btn-sm" onclick="deleteRecord('${a.id}')"><i class="fas fa-trash"></i></button></td></tr>`;
+    const revBadge=a.revisionGrant?`<br><span style="font-size:.65rem;color:#e65100"><i class="fas fa-user-clock"></i> Revision pending: ${a.revisionGrant.userName}</span>`:(a.isRevised?`<br><span style="font-size:.65rem;color:#2e7d32"><i class="fas fa-check-double"></i> Revised by ${a.revisedByName}</span>`:'');
+    return `<tr class="data-row"><td><strong>${a.facilityName||'-'}</strong>${revBadge}</td><td>${a.facilityType||'-'}</td><td>${a.block||'-'}</td><td>${a.visitDate||'-'}</td><td>${a.assessorName||'-'}</td><td class="${scoreCls(ov)}">${ov}%</td><td><span style="font-size:.75rem;color:${photoCount>0?'#2e7d32':'#bbb'}">${photoCount>0?'📷 '+photoCount:'None'}</span></td><td><button class="btn btn-i btn-sm" onclick="viewAssessment('${a.id}')"><i class="fas fa-eye"></i></button> <button class="btn btn-o btn-sm" onclick="copyAssessment('${a.id}')"><i class="fas fa-copy"></i></button> <button class="btn btn-w btn-sm" onclick="openRevisionModal('${a.id}')" title="Grant Revision Right"><i class="fas fa-user-edit"></i></button> <button class="btn btn-r btn-sm" onclick="deleteRecord('${a.id}')"><i class="fas fa-trash"></i></button></td></tr>`;
   }).join('');
 }
 function filterDataTable(){const q=document.getElementById('dataSearch').value.toLowerCase();document.querySelectorAll('#dataTbody tr.data-row').forEach(r=>{r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'})}
@@ -2046,6 +2126,111 @@ function copyAssessment(id){
   renderDataTable();loadDashboard();showAlert('adminAlert',`✅ Copied to "${newFac}"`,'al-s');
 }
 function showCopyPrompt(){if(!DB.getAssessments().length){showAlert('adminAlert','No assessments to copy','al-w');return}const id=prompt('Enter Assessment ID:');if(id&&id.trim())copyAssessment(id.trim())}
+
+// ============================================================
+// REVISION RIGHTS (Admin grants a specific user permission to
+// submit a revised/corrected version of an existing assessment)
+// ============================================================
+let revisionTargetId=null;
+function openRevisionModal(assessmentId){
+  const a=DB.getAssessments().find(x=>x.id===assessmentId);if(!a){alert('Not found');return}
+  revisionTargetId=assessmentId;
+  document.getElementById('revisionModalInfo').innerHTML=`<strong>${a.facilityName}</strong> — असेसमेंट दिनांक ${a.visitDate}, सबमिट किया: ${a.submittedByName||a.assessorName||'-'}। नीचे जिस यूज़र को चुनेंगे, वह इसे revise करके दोबारा सबमिट कर सकेगा (मूल रिकॉर्ड update होगा, नया रिकॉर्ड नहीं बनेगा)।`;
+  const sel=document.getElementById('revisionUserSelect');
+  const users=DB.getUsers().filter(u=>u.status==='active');
+  sel.innerHTML='<option value="">-- Select User --</option>'+users.map(u=>`<option value="${u.id}">${u.name} (${u.role}${u.facility?' — '+u.facility:u.block?' — '+u.block:u.district?' — '+u.district:''})</option>`).join('');
+  sel.value=a.revisionGrant?a.revisionGrant.userId:'';
+  document.getElementById('revisionModal').classList.remove('hidden');
+}
+function confirmGrantRevision(){
+  const userId=document.getElementById('revisionUserSelect').value;
+  if(!userId){alert('कृपया एक यूज़र चुनें');return}
+  const user=DB.getUsers().find(u=>u.id===userId);if(!user)return;
+  const assessments=DB.getAssessments();
+  const idx=assessments.findIndex(a=>a.id===revisionTargetId);if(idx===-1)return;
+  const cu=DB.getCurrentUser();
+  assessments[idx]={...assessments[idx],revisionGrant:{userId:user.id,userName:user.name,grantedAt:new Date().toISOString(),grantedBy:cu?.name||'admin'}};
+  DB.saveAssessments(assessments);
+  closeModal('revisionModal');
+  renderDataTable();
+  showAlert('adminAlert',`✅ ${user.name} को अब इस असेसमेंट को revise करने का अधिकार मिल गया है।`,'al-s');
+}
+function revokeRevision(assessmentId){
+  const assessments=DB.getAssessments();
+  const idx=assessments.findIndex(a=>a.id===assessmentId);if(idx===-1)return;
+  const updated={...assessments[idx]};delete updated.revisionGrant;
+  assessments[idx]=updated;DB.saveAssessments(assessments);
+  renderDataTable();showAlert('adminAlert','Revision right वापस ले ली गई','al-w');
+}
+
+// Called from the "New Assessment" page for a non-admin user who has been
+// granted revision rights on one or more assessments.
+function getMyRevisionGrants(){
+  const cu=DB.getCurrentUser();if(!cu)return[];
+  return DB.getAssessments().filter(a=>a.revisionGrant&&a.revisionGrant.userId===cu.id);
+}
+function renderRevisionBanner(){
+  const grants=getMyRevisionGrants();
+  const html=grants.map(a=>`
+    <div style="background:#f3e5f5;border:1px solid #ce93d8;border-radius:10px;padding:10px 14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+      <div style="font-size:.85rem"><i class="fas fa-user-edit" style="color:#7b1fa2"></i> आपको <strong>${a.facilityName}</strong> (दिनांक ${a.visitDate}) की असेसमेंट को <strong>revise</strong> करने का अधिकार मिला है।</div>
+      <button class="btn btn-w btn-sm" onclick="startRevision('${a.id}')"><i class="fas fa-edit"></i> Revise करें</button>
+    </div>`).join('');
+  ['revisionBanner','revisionBannerDash'].forEach(elId=>{
+    const box=document.getElementById(elId);if(!box)return;
+    box.innerHTML=html;box.style.display=grants.length?'block':'none';
+  });
+}
+
+let activeRevisionId=null;
+function startRevision(assessmentId){
+  const a=DB.getAssessments().find(x=>x.id===assessmentId);if(!a){alert('Not found');return}
+  showPage('assessment'); // triggers resetAssessment() which clears activeRevisionId — set it AFTER
+  setTimeout(()=>{
+    activeRevisionId=assessmentId;
+    prefillFormForRevision(a);
+  },60);
+}
+function prefillFormForRevision(a){
+  document.getElementById('aFacName').value=a.facilityName||'';
+  document.getElementById('aFacType').value=a.facilityType||'';
+  document.getElementById('aDistrict').value=a.district||'';
+  document.getElementById('aBlock').value=a.block||'';
+  document.getElementById('aDate').value=a.visitDate||'';
+  document.getElementById('aAssessor').value=a.assessorName||'';
+  document.getElementById('aAssessType').value=a.assessmentType||'';
+  const setRadio=(name,val)=>{if(!val)return;const el=document.querySelector(`input[name="${name}"][value="${val}"]`);if(el)el.checked=true};
+  ITEMS_B.forEach(it=>setRadio('B_'+it.id,a.sectionB?.[it.id]));
+  ITEMS_D.forEach(it=>{const v=a.sectionD?.[it.id]||{};setRadio(`D_${it.id}_av`,v.available);setRadio(`D_${it.id}_st`,v.adequateStock);setRadio(`D_${it.id}_ex`,v.expiryChecked)});
+  ITEMS_E1.forEach(it=>{const v=a.sectionE?.equipment?.[it.id]||{};setRadio(`E1_${it.id}_av`,v.available);setRadio(`E1_${it.id}_fn`,v.functional);const rm=document.querySelector(`input[name="E1_${it.id}_rm"]`);if(rm)rm.value=v.remarks||''});
+  ITEMS_E2.forEach(it=>{const v=a.sectionE?.consumables?.[it.id]||{};setRadio(`E2_${it.id}_av`,v.available);setRadio(`E2_${it.id}_st`,v.adequateStock)});
+  ITEMS_F.forEach(it=>setRadio('F_'+it.id,a.sectionF?.[it.id]));
+  ITEMS_G.forEach(it=>setRadio('G_'+it.id,a.sectionG?.[it.id]));
+  const sc=a.sectionC||{};
+  if(sc.gynae!==undefined)document.getElementById('cGynae').value=sc.gynae;
+  if(sc.doctors!==undefined)document.getElementById('cDoctors').value=sc.doctors;
+  if(sc.nursingTotal!==undefined)document.getElementById('cNurseTotal').value=sc.nursingTotal;
+  if(sc.nursingLR!==undefined)document.getElementById('cNurseLR').value=sc.nursingLR;
+  if(sc.training){
+    setRadio('cBemoc',sc.training.bemoc?.val);document.getElementById('cBemocN').value=sc.training.bemoc?.num||'';
+    setRadio('cSba',sc.training.sba?.val);document.getElementById('cSbaN').value=sc.training.sba?.num||'';
+    setRadio('cDakshta',sc.training.dakshta?.val);document.getElementById('cDaksN').value=sc.training.dakshta?.num||'';
+    setRadio('cNssk',sc.training.nssk?.val);document.getElementById('cNsskN').value=sc.training.nssk?.num||'';
+    setRadio('cPpiucd',sc.training.ppiucd?.val);document.getElementById('cPpN').value=sc.training.ppiucd?.num||'';
+  }
+  setRadio('cRoster',sc.roster);
+  const sh=a.sectionH||{};
+  ['hD1','hD2','hCS1','hCS2','hPPH','hEcl','hNBR','hMD','hID','hSB'].forEach((id,i)=>{
+    const keys=['d1','d2','cs1','cs2','pph','ecl','nbr','md','id2','sb'];
+    const el=document.getElementById(id);if(el)el.value=sh[keys[i]]||'';
+  });
+  if(a.photos?.remarks)document.getElementById('overallRemarks').value=a.photos.remarks;
+  document.getElementById('photoCaption0').value=a.photos?.captions?.[0]||'';
+  document.getElementById('photoCaption1').value=a.photos?.captions?.[1]||'';
+  document.getElementById('photoCaption2').value=a.photos?.captions?.[2]||'';
+  calcScore();
+  showAlert('formAlert','✏️ Revision mode: यह मौजूदा असेसमेंट का डेटा है। बदलाव करके सबमिट करें — यह मूल रिकॉर्ड को अपडेट कर देगा।','al-w');
+}
 
 function exportDashCSV(){
   if(!getPerms().canExport){alert('Export not permitted for your role.');return}
@@ -2159,6 +2344,15 @@ window.addEventListener('DOMContentLoaded',()=>{
     if(cu){const stillValid=DB.getUsers().find(u=>u.id===cu.id&&u.status==='active');if(stillValid)initApp(stillValid);else DB.clearCurrentUser()}
   });
 });
+</script>
+
+<script>
+// Register service worker so the app can be installed on phones (PWA)
+if('serviceWorker' in navigator){
+  window.addEventListener('load',()=>{
+    navigator.serviceWorker.register('sw.js').catch(e=>console.warn('SW registration failed:',e));
+  });
+}
 </script>
 </body>
 </html>
