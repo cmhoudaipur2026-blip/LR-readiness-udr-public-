@@ -675,6 +675,7 @@ tbody tr:hover{background:#fafafa}
         <button class="btn btn-s btn-sm" id="repPrintBtn" onclick="window.print()"><i class="fas fa-print"></i> Print</button>
         <button class="btn btn-g btn-sm" id="repExportBtn" onclick="exportReportCSV()"><i class="fas fa-download"></i> Export</button>
         <button class="btn btn-g btn-sm hidden" id="repIndicatorExcelBtn" onclick="exportIndicatorExcel()"><i class="fas fa-file-excel"></i> Indicator-wise Excel</button>
+        <button class="btn btn-p btn-sm" onclick="downloadBlankForm()"><i class="fas fa-file-download"></i> Blank Form</button>
       </div>
     </div>
     <div id="repReadonlyNotice" class="readonly-notice hidden">
@@ -691,6 +692,10 @@ tbody tr:hover{background:#fafafa}
     <div class="chart-card mb-15" style="margin-bottom:16px">
       <h3>Facility-wise Section Comparison</h3>
       <div style="overflow-x:auto"><canvas id="rFacChart" height="80"></canvas></div>
+    </div>
+    <div class="adm-card mb-15">
+      <div class="adm-hd"><h3><i class="fas fa-file-medical-alt"></i> Individual Assessment Records</h3></div>
+      <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Facility</th><th>Type</th><th>Block</th><th>Date</th><th>Assessor</th><th>Overall</th><th>Action</th></tr></thead><tbody id="repRecordsTbody"></tbody></table></div>
     </div>
     <div class="adm-card mb-15">
       <div class="adm-hd"><h3><i class="fas fa-exclamation-triangle"></i> Gap Analysis</h3></div>
@@ -817,7 +822,7 @@ tbody tr:hover{background:#fafafa}
       <button class="modal-x" onclick="closeModal('viewModal')">&times;</button>
     </div>
     <div class="modal-body" id="viewModalBody"></div>
-    <div class="modal-ft"><button class="btn btn-s" onclick="closeModal('viewModal')">Close</button></div>
+    <div class="modal-ft"><button class="btn btn-s" onclick="closeModal('viewModal')">Close</button><button class="btn btn-p" id="viewModalPdfBtn" onclick="downloadAssessmentPDF(currentViewedId)"><i class="fas fa-file-pdf"></i> Download PDF</button></div>
   </div>
 </div>
 
@@ -1852,6 +1857,7 @@ function renderGaps(data){
 function viewAssessment(id){
   const a=DB.getAssessments().find(a=>a.id===id);
   if(!a){alert('Not found');return}
+  currentViewedId=id;
   const ov=a.scores?.overall||0;
   const photos=PhotoDB.get(a.id);
 
@@ -1920,9 +1926,150 @@ function viewAssessment(id){
         }).join('')}
       </div>
     </div>
-    ${a.submittedByName?`<p style="font-size:.72rem;color:#aaa;margin-top:10px">Submitted by: ${a.submittedByName}</p>`:''}`;
+    ${a.submittedByName?`<p style="font-size:.72rem;color:#aaa;margin-top:10px">Submitted by: ${a.submittedByName}${a.isRevised?` | Revised by: ${a.revisedByName} on ${new Date(a.revisedAt).toLocaleString('en-IN')}`:''}</p>`:''}
+
+    <div style="margin-top:18px">
+      <div style="font-size:.95rem;font-weight:700;color:var(--primary);margin-bottom:10px;border-top:2px solid #eee;padding-top:14px"><i class="fas fa-list-check"></i> Full Indicator-wise Responses</div>
+      ${buildIndicatorDetailHTML(a)}
+    </div>`;
 
   document.getElementById('viewModal').classList.remove('hidden');
+}
+
+function statusPill(val){
+  if(!val)return'<span style="color:#bbb">—</span>';
+  const v=(''+val).toLowerCase();
+  const color=v==='yes'||v==='available'||v==='always'||v==='functional'?'#2e7d32':v==='partial'||v==='sometimes'?'#e65100':'#c62828';
+  return `<span style="color:${color};font-weight:700">${val}</span>`;
+}
+
+function buildIndicatorDetailHTML(a){
+  const secTable=(title,rows,cols)=>`
+    <div style="margin-bottom:16px">
+      <div style="font-size:.82rem;font-weight:700;color:#555;margin-bottom:6px">${title}</div>
+      <table style="width:100%;border-collapse:collapse;font-size:.76rem">
+        <thead><tr style="background:#f5f5f5">
+          <th style="text-align:left;padding:5px 8px;border:1px solid #eee">Indicator</th>
+          ${cols.map(c=>`<th style="padding:5px 8px;border:1px solid #eee;white-space:nowrap">${c}</th>`).join('')}
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>`;
+
+  const rowsB=ITEMS_B.map(it=>`<tr><td style="padding:5px 8px;border:1px solid #f0f0f0">${it.label}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(a.sectionB?.[it.id])}</td></tr>`).join('');
+  const rowsD=ITEMS_D.map(it=>{const v=a.sectionD?.[it.id]||{};return `<tr><td style="padding:5px 8px;border:1px solid #f0f0f0">${it.label}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(v.available)}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(v.adequateStock)}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(v.expiryChecked)}</td></tr>`}).join('');
+  const rowsE1=ITEMS_E1.map(it=>{const v=a.sectionE?.equipment?.[it.id]||{};return `<tr><td style="padding:5px 8px;border:1px solid #f0f0f0">${it.label}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(v.available)}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(v.functional)}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;font-size:.72rem;color:#777">${v.remarks||''}</td></tr>`}).join('');
+  const rowsE2=ITEMS_E2.map(it=>{const v=a.sectionE?.consumables?.[it.id]||{};return `<tr><td style="padding:5px 8px;border:1px solid #f0f0f0">${it.label}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(v.available)}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(v.adequateStock)}</td></tr>`}).join('');
+  const rowsF=ITEMS_F.map(it=>`<tr><td style="padding:5px 8px;border:1px solid #f0f0f0">${it.label}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(a.sectionF?.[it.id])}</td></tr>`).join('');
+  const rowsG=ITEMS_G.map(it=>`<tr><td style="padding:5px 8px;border:1px solid #f0f0f0">${it.label}</td><td style="padding:5px 8px;border:1px solid #f0f0f0;text-align:center">${statusPill(a.sectionG?.[it.id])}</td></tr>`).join('');
+
+  return secTable('Section B — Infrastructure',rowsB,['Status'])+
+    secTable('Section D — Essential Medicines',rowsD,['Available','Adequate Stock','Expiry Checked'])+
+    secTable('Section E1 — Equipment',rowsE1,['Available','Functional','Remarks'])+
+    secTable('Section E2 — Consumables',rowsE2,['Available','Adequate Stock'])+
+    secTable('Section F — Clinical Practices',rowsF,['Status'])+
+    secTable('Section G — Documentation',rowsG,['Status']);
+}
+
+let currentViewedId=null;
+
+// ============================================================
+// PDF / PRINT — full submitted assessment (indicator-wise) &
+// blank form (available to every user). Uses the browser's
+// native print-to-PDF (no extra library needed) — a new tab
+// opens print-ready and the user chooses "Save as PDF".
+// ============================================================
+function openPrintWindow(title,bodyHTML){
+  const w=window.open('','_blank');
+  if(!w){alert('Pop-up blocked — कृपया इस साइट के लिए pop-up allow करें और दोबारा कोशिश करें।');return}
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${title}</title>
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;padding:24px;max-width:900px;margin:0 auto}
+    h1{font-size:1.3rem;color:#1a237e;margin-bottom:2px}
+    h2{font-size:.95rem;color:#1a237e;border-bottom:2px solid #1a237e;padding-bottom:4px;margin-top:22px}
+    .sub{color:#666;font-size:.85rem;margin-bottom:14px}
+    .info-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;font-size:.85rem;margin-bottom:10px;border:1px solid #ddd;border-radius:6px;padding:12px}
+    table{width:100%;border-collapse:collapse;font-size:.8rem;margin-bottom:14px}
+    th{background:#eef1fb;text-align:left;padding:5px 8px;border:1px solid #ccc}
+    td{padding:5px 8px;border:1px solid #ddd}
+    .blank-line{display:inline-block;border-bottom:1px solid #999;min-width:120px}
+    .print-btn{position:fixed;top:14px;right:14px;background:#1a237e;color:#fff;border:none;padding:10px 18px;border-radius:8px;font-size:.9rem;cursor:pointer}
+    @media print{.print-btn{display:none}}
+  </style></head><body>
+  <button class="print-btn" onclick="window.print()"><i></i>🖨️ Print / Save as PDF</button>
+  ${bodyHTML}
+  </body></html>`);
+  w.document.close();
+}
+
+function downloadAssessmentPDF(id){
+  const a=DB.getAssessments().find(x=>x.id===id);if(!a){alert('Not found');return}
+  const ov=a.scores?.overall||0;
+  const body=`
+    <h1>Labour Room Readiness Assessment — Full Report</h1>
+    <div class="sub">Medical & Health Department, Udaipur</div>
+    <div class="info-grid">
+      <div><strong>Facility:</strong> ${a.facilityName}</div><div><strong>Type:</strong> ${a.facilityType}</div>
+      <div><strong>District:</strong> ${a.district}</div><div><strong>Block:</strong> ${a.block}</div>
+      <div><strong>Visit Date:</strong> ${a.visitDate}</div><div><strong>Assessor:</strong> ${a.assessorName}</div>
+      <div><strong>Assessment Type:</strong> ${a.assessmentType}</div><div><strong>Overall Score:</strong> ${ov}%</div>
+      <div><strong>Submitted By:</strong> ${a.submittedByName||'-'}</div><div><strong>Submitted At:</strong> ${new Date(a.submittedAt).toLocaleString('en-IN')}</div>
+      ${a.isRevised?`<div style="grid-column:1/-1;color:#7b1fa2"><strong>Revised by:</strong> ${a.revisedByName} on ${new Date(a.revisedAt).toLocaleString('en-IN')}</div>`:''}
+    </div>
+    <div style="display:flex;gap:10px;margin-bottom:14px;flex-wrap:wrap">
+      ${['B','D','E','F','G'].map(k=>`<div style="border:1px solid #ddd;border-radius:6px;padding:8px 14px;text-align:center"><div style="font-weight:700;font-size:1.05rem;color:#1a237e">${a.scores?.[k]?.pct||0}%</div><div style="font-size:.7rem;color:#666">${SEC_META[k]?.name}</div></div>`).join('')}
+    </div>
+    <div style="font-size:.85rem;background:#f5f5f5;padding:10px;border-radius:6px;margin-bottom:10px"><strong>Service Data:</strong> Deliveries (Month): ${a.sectionH?.d1||0} | YTD: ${a.sectionH?.d2||0} | C-Sections YTD: ${a.sectionH?.cs2||0} | PPH: ${a.sectionH?.pph||0} | Eclampsia: ${a.sectionH?.ecl||0} | Maternal Deaths: ${a.sectionH?.md||0}</div>
+    ${a.photos?.remarks?`<div style="font-size:.85rem;background:#fffde7;padding:10px;border-radius:6px;margin-bottom:14px;border-left:3px solid #f39c12"><strong>Remarks:</strong> ${a.photos.remarks}</div>`:''}
+    ${buildIndicatorDetailHTML(a)}
+    <p style="font-size:.7rem;color:#999;margin-top:20px">Generated: ${new Date().toLocaleString('en-IN')}</p>`;
+  openPrintWindow(`Assessment - ${a.facilityName} - ${a.visitDate}`,body);
+}
+
+function downloadBlankForm(){
+  const blankRow=(label,cols)=>`<tr><td>${label}</td>${cols.map(()=>`<td style="text-align:center">☐&nbsp;&nbsp;&nbsp;&nbsp;</td>`).join('')}</tr>`;
+  const secTable=(title,items,cols)=>`
+    <h2>${title}</h2>
+    <table><thead><tr><th style="width:55%">Indicator</th>${cols.map(c=>`<th style="text-align:center">${c}</th>`).join('')}</tr></thead>
+    <tbody>${items.map(it=>blankRow(it.label,cols)).join('')}</tbody></table>`;
+
+  const body=`
+    <h1>Labour Room Readiness Assessment — Blank Form</h1>
+    <div class="sub">Medical & Health Department, Udaipur — For manual / offline use</div>
+    <h2>Section A — Facility Details</h2>
+    <div class="info-grid" style="grid-template-columns:1fr 1fr">
+      <div>Facility Name: <span class="blank-line">&nbsp;</span></div><div>Facility Type: <span class="blank-line">&nbsp;</span></div>
+      <div>District: <span class="blank-line">&nbsp;</span></div><div>Block: <span class="blank-line">&nbsp;</span></div>
+      <div>Visit Date: <span class="blank-line">&nbsp;</span></div><div>Assessor Name: <span class="blank-line">&nbsp;</span></div>
+      <div>Assessment Type: <span class="blank-line">&nbsp;</span></div>
+    </div>
+    <h2>Section C — Staffing</h2>
+    <div class="info-grid" style="grid-template-columns:1fr 1fr">
+      <div>No. of Gynaecologists: <span class="blank-line">&nbsp;</span></div><div>No. of Doctors: <span class="blank-line">&nbsp;</span></div>
+      <div>Total Nursing Staff: <span class="blank-line">&nbsp;</span></div><div>Nursing Staff posted in LR: <span class="blank-line">&nbsp;</span></div>
+      <div>BEmOC trained: ☐ Yes ☐ No &nbsp; No: <span class="blank-line">&nbsp;</span></div><div>SBA trained: ☐ Yes ☐ No &nbsp; No: <span class="blank-line">&nbsp;</span></div>
+      <div>Dakshta trained: ☐ Yes ☐ No &nbsp; No: <span class="blank-line">&nbsp;</span></div><div>NSSK trained: ☐ Yes ☐ No &nbsp; No: <span class="blank-line">&nbsp;</span></div>
+      <div>PPIUCD trained: ☐ Yes ☐ No &nbsp; No: <span class="blank-line">&nbsp;</span></div><div>24×7 Duty Roster displayed: ☐ Yes ☐ No</div>
+    </div>
+    ${secTable('Section B — Infrastructure',ITEMS_B,['Yes','Partial','No'])}
+    ${secTable('Section D — Essential Medicines',ITEMS_D,['Available','Adequate Stock','Expiry Checked'])}
+    ${secTable('Section E1 — Equipment',ITEMS_E1,['Available','Functional'])}
+    <table><thead><tr><th style="width:55%">Section E1 — Remarks (per item)</th><th>Remarks</th></tr></thead><tbody>${ITEMS_E1.map(it=>`<tr><td>${it.label}</td><td><span class="blank-line" style="min-width:250px">&nbsp;</span></td></tr>`).join('')}</tbody></table>
+    ${secTable('Section E2 — Consumables',ITEMS_E2,['Available','Adequate Stock'])}
+    ${secTable('Section F — Clinical Practices',ITEMS_F,['Always','Sometimes','No'])}
+    ${secTable('Section G — Documentation',ITEMS_G,['Yes','Partial','No'])}
+    <h2>Section H — Service Statistics</h2>
+    <div class="info-grid" style="grid-template-columns:1fr 1fr">
+      <div>Deliveries (Month): <span class="blank-line">&nbsp;</span></div><div>Deliveries (YTD): <span class="blank-line">&nbsp;</span></div>
+      <div>C-Sections (YTD): <span class="blank-line">&nbsp;</span></div><div>PPH Cases: <span class="blank-line">&nbsp;</span></div>
+      <div>Eclampsia Cases: <span class="blank-line">&nbsp;</span></div><div>Newborn Resuscitations: <span class="blank-line">&nbsp;</span></div>
+      <div>Maternal Deaths: <span class="blank-line">&nbsp;</span></div><div>Infant Deaths: <span class="blank-line">&nbsp;</span></div>
+      <div>Still Births: <span class="blank-line">&nbsp;</span></div>
+    </div>
+    <h2>Overall Remarks</h2>
+    <div style="border:1px solid #ccc;border-radius:6px;height:80px"></div>
+    <p style="font-size:.7rem;color:#999;margin-top:20px">Generated: ${new Date().toLocaleString('en-IN')} | LR Sajjata — Udaipur</p>`;
+  openPrintWindow('LR Sajjata - Blank Assessment Form',body);
 }
 
 // ============================================================
@@ -1957,7 +2104,17 @@ function loadReports(){
   populateReportFacilityFilter(data);
   const fac=document.getElementById('rFacility')?.value;
   if(fac)data=data.filter(a=>a.facilityName===fac);
-  renderRepSecCards(data);renderRepTypeChart(data);renderRepTopChart(data);renderRepFacChart(data);renderRepGaps(data);renderRepSvcGrid(data);
+  renderRepSecCards(data);renderRepTypeChart(data);renderRepTopChart(data);renderRepFacChart(data);renderRepGaps(data);renderRepSvcGrid(data);renderRepRecordsTable(data);
+}
+
+function renderRepRecordsTable(data){
+  const tbody=document.getElementById('repRecordsTbody');if(!tbody)return;
+  if(!data.length){tbody.innerHTML='<tr><td colspan="7" class="no-data">No records</td></tr>';return}
+  const sorted=[...data].sort((a,b)=>new Date(b.submittedAt)-new Date(a.submittedAt));
+  tbody.innerHTML=sorted.map(a=>{
+    const ov=a.scores?.overall||0;
+    return `<tr><td><strong>${a.facilityName||'-'}</strong></td><td>${a.facilityType||'-'}</td><td>${a.block||'-'}</td><td>${a.visitDate||'-'}</td><td>${a.assessorName||'-'}</td><td class="${scoreCls(ov)}">${ov}%</td><td><button class="btn btn-i btn-sm" onclick="viewAssessment('${a.id}')"><i class="fas fa-eye"></i> देखें</button> <button class="btn btn-p btn-sm" onclick="downloadAssessmentPDF('${a.id}')"><i class="fas fa-file-pdf"></i> PDF</button></td></tr>`;
+  }).join('');
 }
 
 function populateReportFacilityFilter(data){
