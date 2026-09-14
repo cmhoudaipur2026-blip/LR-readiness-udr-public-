@@ -720,8 +720,14 @@ tbody tr:hover{background:#fafafa}
       <div class="adm-card">
         <div class="adm-hd">
           <h3>User Management <span id="userCount" style="font-size:.75rem;color:#777;font-weight:400"></span></h3>
-          <button class="btn btn-p btn-sm" onclick="openUserModal()"><i class="fas fa-plus"></i> Add User</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-p btn-sm" onclick="openUserModal()"><i class="fas fa-plus"></i> Add User</button>
+            <button class="btn btn-i btn-sm" onclick="downloadUserTemplate()"><i class="fas fa-file-excel"></i> Template डाउनलोड करें</button>
+            <button class="btn btn-o btn-sm" onclick="document.getElementById('userBulkFile').click()"><i class="fas fa-file-upload"></i> Bulk Upload (Excel)</button>
+            <input type="file" id="userBulkFile" accept=".xlsx,.xls" style="display:none" onchange="handleUserBulkFile(event)">
+          </div>
         </div>
+        <div id="userBulkResult" style="margin:0 0 10px"></div>
         <div style="overflow-x:auto">
           <table><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>District</th><th>Block</th><th>Facility</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody id="usersTbody"></tbody></table>
@@ -732,8 +738,14 @@ tbody tr:hover{background:#fafafa}
       <div class="adm-card">
         <div class="adm-hd">
           <h3>Facility Management <span id="facCount" style="font-size:.75rem;color:#777;font-weight:400"></span></h3>
-          <button class="btn btn-p btn-sm" onclick="openFacModal()"><i class="fas fa-plus"></i> Add Facility</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn btn-p btn-sm" onclick="openFacModal()"><i class="fas fa-plus"></i> Add Facility</button>
+            <button class="btn btn-i btn-sm" onclick="downloadFacTemplate()"><i class="fas fa-file-excel"></i> Template डाउनलोड करें</button>
+            <button class="btn btn-o btn-sm" onclick="document.getElementById('facBulkFile').click()"><i class="fas fa-file-upload"></i> Bulk Upload (Excel)</button>
+            <input type="file" id="facBulkFile" accept=".xlsx,.xls" style="display:none" onchange="handleFacBulkFile(event)">
+          </div>
         </div>
+        <div id="facBulkResult" style="margin:0 0 10px"></div>
         <div style="overflow-x:auto">
           <table><thead><tr><th>Facility Name</th><th>Type</th><th>Block</th><th>District</th><th>Actions</th></tr></thead>
           <tbody id="facTbody"></tbody></table>
@@ -2258,6 +2270,152 @@ function saveFacility(){
   DB.saveFacilities(facs);closeModal('facModal');renderFacilitiesTable();showAlert('adminAlert','✅ Facility saved','al-s');editFacId=null;
 }
 function deleteFac(id,name){if(!confirm(`Delete "${name}"?`))return;DB.saveFacilities(DB.getFacilities().filter(f=>f.id!==id));renderFacilitiesTable();showAlert('adminAlert','Facility deleted','al-w')}
+
+/* ===================== BULK UPLOAD (USERS & FACILITIES via Excel) =====================
+   महत्वपूर्ण: यह फ़ंक्शन केवल नई पंक्तियाँ (rows) मौजूदा DB array में जोड़ता (append) है।
+   पहले से मौजूद कोई भी user/facility कभी edit, overwrite या delete नहीं होता। */
+
+const USER_ROLES_VALID=['admin','district','block','facility'];
+const FAC_TYPES_VALID=['PHC','CHC','SDH','DH'];
+
+function downloadUserTemplate(){
+  const wb=XLSX.utils.book_new();
+  const headers=['Name','Email','Password','Role (admin/district/block/facility)','District','Block','Facility','Status (active/inactive)'];
+  const sample=[
+    ['Ramesh Sharma','ramesh.block@lrapp.in','Ramesh@123','block','Udaipur','Girwa','',''],
+    ['Sunita Meena','sunita.facility@lrapp.in','Sunita@123','facility','Udaipur','Girwa','PHC Balicha','active']
+  ];
+  const ws=XLSX.utils.aoa_to_sheet([headers,...sample]);
+  ws['!cols']=[{wch:18},{wch:26},{wch:14},{wch:26},{wch:12},{wch:12},{wch:20},{wch:16}];
+  XLSX.utils.book_append_sheet(wb,ws,'Users');
+  const note=XLSX.utils.aoa_to_sheet([
+    ['निर्देश (Instructions)'],
+    ['1. Name, Email, Password, Role — ये कॉलम अनिवार्य (required) हैं।'],
+    ['2. Role केवल इनमें से एक होना चाहिए: admin, district, block, facility'],
+    ['3. Role = admin नहीं है तो District भरना अनिवार्य है।'],
+    ['4. Role = block या facility है तो Block भरना अनिवार्य है।'],
+    ['5. Role = facility है तो Facility (facility name) भरना अनिवार्य है — यह वही नाम होना चाहिए जो Facility Management में पहले से मौजूद है।'],
+    ['6. Password कम से कम 6 अक्षर का होना चाहिए।'],
+    ['7. Status खाली छोड़ने पर स्वतः "active" माना जाएगा।'],
+    ['8. जो Email पहले से सिस्टम में मौजूद है, वह पंक्ति स्वतः स्किप (skip) हो जाएगी — कोई डुप्लिकेट नहीं बनेगा।'],
+    ['9. पहले से मौजूद कोई भी user इस अपलोड से बदला या हटाया नहीं जाएगा — केवल नए users जोड़े जाएंगे।']
+  ]);
+  note['!cols']=[{wch:90}];
+  XLSX.utils.book_append_sheet(wb,note,'Instructions');
+  XLSX.writeFile(wb,'User_Bulk_Upload_Template.xlsx');
+}
+
+function downloadFacTemplate(){
+  const wb=XLSX.utils.book_new();
+  const headers=['Facility Name','Type (PHC/CHC/SDH/DH)','Block','District'];
+  const sample=[
+    ['PHC Kanpur','PHC','Girwa','Udaipur'],
+    ['CHC Kurabad','CHC','Kurabad','Udaipur']
+  ];
+  const ws=XLSX.utils.aoa_to_sheet([headers,...sample]);
+  ws['!cols']=[{wch:24},{wch:22},{wch:16},{wch:16}];
+  XLSX.utils.book_append_sheet(wb,ws,'Facilities');
+  const note=XLSX.utils.aoa_to_sheet([
+    ['निर्देश (Instructions)'],
+    ['1. Facility Name, Type, Block, District — सभी कॉलम अनिवार्य (required) हैं।'],
+    ['2. Type केवल इनमें से एक होना चाहिए: PHC, CHC, SDH, DH'],
+    ['3. जो Facility Name + Block पहले से सिस्टम में मौजूद है, वह पंक्ति स्वतः स्किप (skip) हो जाएगी — कोई डुप्लिकेट नहीं बनेगा।'],
+    ['4. पहले से मौजूद कोई भी facility इस अपलोड से बदली या हटाई नहीं जाएगी — केवल नई facilities जोड़ी जाएंगी।']
+  ]);
+  note['!cols']=[{wch:90}];
+  XLSX.utils.book_append_sheet(wb,note,'Instructions');
+  XLSX.writeFile(wb,'Facility_Bulk_Upload_Template.xlsx');
+}
+
+function _readExcelRows(file,cb){
+  const reader=new FileReader();
+  reader.onload=e=>{
+    try{
+      const wb=XLSX.read(new Uint8Array(e.target.result),{type:'array'});
+      const ws=wb.Sheets[wb.SheetNames[0]];
+      const rows=XLSX.utils.sheet_to_json(ws,{defval:''});
+      cb(null,rows);
+    }catch(err){cb(err,null)}
+  };
+  reader.onerror=()=>cb(new Error('File read failed'),null);
+  reader.readAsArrayBuffer(file);
+}
+
+function _bulkResultHtml(added,skipped,errors){
+  let html=`<div class="perm-box" style="display:block"><b>📊 Bulk Upload परिणाम:</b> ✅ ${added} नए जोड़े गए &nbsp;|&nbsp; ⚠️ ${skipped.length} स्किप (डुप्लिकेट) &nbsp;|&nbsp; ❌ ${errors.length} त्रुटियाँ</div>`;
+  if(skipped.length)html+=`<div style="font-size:.75rem;color:#e65100;margin-top:6px"><b>स्किप की गई पंक्तियाँ:</b><br>${skipped.map(s=>'• Row '+s.row+': '+s.reason).join('<br>')}</div>`;
+  if(errors.length)html+=`<div style="font-size:.75rem;color:#c62828;margin-top:6px"><b>त्रुटि वाली पंक्तियाँ:</b><br>${errors.map(s=>'• Row '+s.row+': '+s.reason).join('<br>')}</div>`;
+  return html;
+}
+
+function handleUserBulkFile(event){
+  const file=event.target.files[0];if(!file)return;
+  _readExcelRows(file,(err,rows)=>{
+    document.getElementById('userBulkFile').value='';
+    if(err){showAlert('adminAlert','फ़ाइल पढ़ने में त्रुटि — कृपया सही Excel फ़ाइल अपलोड करें','al-d');return}
+    if(!rows.length){showAlert('adminAlert','फ़ाइल में कोई डेटा नहीं मिला','al-d');return}
+    const existing=DB.getUsers();
+    const existingEmails=new Set(existing.map(u=>(u.email||'').trim().toLowerCase()));
+    const toAdd=[];const skipped=[];const errors=[];
+    rows.forEach((r,i)=>{
+      const rowNum=i+2; // header is row 1
+      const name=String(r['Name']||'').trim();
+      const email=String(r['Email']||'').trim();
+      const pwd=String(r['Password']||'').trim();
+      let role=String(r['Role (admin/district/block/facility)']||r['Role']||'').trim().toLowerCase();
+      const district=String(r['District']||'').trim();
+      const block=String(r['Block']||'').trim();
+      const facility=String(r['Facility']||'').trim();
+      let status=String(r['Status (active/inactive)']||r['Status']||'').trim().toLowerCase();
+      if(!name&&!email&&!role)return; // silently ignore fully blank rows
+      if(!name||!email||!pwd||!role){errors.push({row:rowNum,reason:'Name, Email, Password, Role में से कोई अनिवार्य फ़ील्ड खाली है'});return}
+      if(!USER_ROLES_VALID.includes(role)){errors.push({row:rowNum,reason:`अमान्य Role "${role}" — केवल admin/district/block/facility मान्य हैं`});return}
+      if(role!=='admin'&&!district){errors.push({row:rowNum,reason:'गैर-admin Role के लिए District अनिवार्य है'});return}
+      if(['block','facility'].includes(role)&&!block){errors.push({row:rowNum,reason:'Block/Facility Role के लिए Block अनिवार्य है'});return}
+      if(role==='facility'&&!facility){errors.push({row:rowNum,reason:'Facility Role के लिए Facility नाम अनिवार्य है'});return}
+      if(pwd.length<6){errors.push({row:rowNum,reason:'Password कम से कम 6 अक्षर का होना चाहिए'});return}
+      if(!status||!['active','inactive'].includes(status))status='active';
+      const emailLc=email.toLowerCase();
+      if(existingEmails.has(emailLc)){skipped.push({row:rowNum,reason:`Email "${email}" पहले से मौजूद है`});return}
+      existingEmails.add(emailLc); // prevent duplicates within the same file too
+      toAdd.push({id:'u'+Date.now()+'_'+i,name,email,pwd,role,district,block,facility,status});
+    });
+    if(toAdd.length)DB.saveUsers([...existing,...toAdd]);
+    renderUsersTable();
+    document.getElementById('userBulkResult').innerHTML=_bulkResultHtml(toAdd.length,skipped,errors);
+    showAlert('adminAlert',`✅ Bulk Upload पूर्ण — ${toAdd.length} नए users जोड़े गए`,'al-s');
+  });
+}
+
+function handleFacBulkFile(event){
+  const file=event.target.files[0];if(!file)return;
+  _readExcelRows(file,(err,rows)=>{
+    document.getElementById('facBulkFile').value='';
+    if(err){showAlert('adminAlert','फ़ाइल पढ़ने में त्रुटि — कृपया सही Excel फ़ाइल अपलोड करें','al-d');return}
+    if(!rows.length){showAlert('adminAlert','फ़ाइल में कोई डेटा नहीं मिला','al-d');return}
+    const existing=DB.getFacilities();
+    const existingKeys=new Set(existing.map(f=>(f.name||'').trim().toLowerCase()+'|'+(f.block||'').trim().toLowerCase()));
+    const toAdd=[];const skipped=[];const errors=[];
+    rows.forEach((r,i)=>{
+      const rowNum=i+2;
+      const name=String(r['Facility Name']||'').trim();
+      let type=String(r['Type (PHC/CHC/SDH/DH)']||r['Type']||'').trim().toUpperCase();
+      const block=String(r['Block']||'').trim();
+      const district=String(r['District']||'').trim();
+      if(!name&&!type&&!block&&!district)return;
+      if(!name||!type||!block||!district){errors.push({row:rowNum,reason:'Facility Name, Type, Block, District में से कोई अनिवार्य फ़ील्ड खाली है'});return}
+      if(!FAC_TYPES_VALID.includes(type)){errors.push({row:rowNum,reason:`अमान्य Type "${type}" — केवल PHC/CHC/SDH/DH मान्य हैं`});return}
+      const key=name.toLowerCase()+'|'+block.toLowerCase();
+      if(existingKeys.has(key)){skipped.push({row:rowNum,reason:`Facility "${name}" (Block: ${block}) पहले से मौजूद है`});return}
+      existingKeys.add(key);
+      toAdd.push({id:'f'+Date.now()+'_'+i,name,type,block,district});
+    });
+    if(toAdd.length)DB.saveFacilities([...existing,...toAdd]);
+    renderFacilitiesTable();
+    document.getElementById('facBulkResult').innerHTML=_bulkResultHtml(toAdd.length,skipped,errors);
+    showAlert('adminAlert',`✅ Bulk Upload पूर्ण — ${toAdd.length} नई facilities जोड़ी गईं`,'al-s');
+  });
+}
 
 function deleteRecord(id){
   if(!confirm('Delete this record?'))return;
