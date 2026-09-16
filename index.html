@@ -380,6 +380,7 @@ tbody tr:hover{background:#fafafa}
         <span id="navUserName"></span>
         <span id="navUserRole" style="font-size:.65rem;opacity:.8;margin-left:3px"></span>
       </div>
+      <button class="btn-logout" style="background:rgba(255,255,255,.08);" onclick="openChangePwdModal()"><i class="fas fa-key"></i> पासवर्ड बदलें</button>
       <button class="btn-logout" onclick="doLogout()"><i class="fas fa-sign-out-alt"></i> Logout</button>
     </div>
   </nav>
@@ -805,6 +806,38 @@ tbody tr:hover{background:#fafafa}
     <div class="modal-ft">
       <button class="btn btn-s" onclick="closeModal('userModal')">Cancel</button>
       <button class="btn btn-p" onclick="saveUser()"><i class="fas fa-save"></i> Save User</button>
+    </div>
+  </div>
+</div>
+
+<div id="changePwdModal" class="modal-bg hidden">
+  <div class="modal-box">
+    <div class="modal-hd"><h3>पासवर्ड बदलें / Change Password</h3><button class="modal-x" onclick="closeModal('changePwdModal')">&times;</button></div>
+    <div class="modal-body">
+      <div id="changePwdAlert"></div>
+      <div class="f-group"><label>वर्तमान पासवर्ड / Current Password *</label><input type="password" class="f-ctrl" id="cpOld" placeholder="Current password"></div>
+      <div class="f-group"><label>नया पासवर्ड / New Password *</label><input type="password" class="f-ctrl" id="cpNew1" placeholder="Min 6 chars"></div>
+      <div class="f-group"><label>नया पासवर्ड दोबारा / Confirm New Password *</label><input type="password" class="f-ctrl" id="cpNew2" placeholder="Re-enter new password"></div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn btn-s" onclick="closeModal('changePwdModal')">Cancel</button>
+      <button class="btn btn-p" onclick="submitChangePwd()"><i class="fas fa-key"></i> पासवर्ड बदलें</button>
+    </div>
+  </div>
+</div>
+
+<div id="resetPwdModal" class="modal-bg hidden">
+  <div class="modal-box">
+    <div class="modal-hd"><h3>पासवर्ड रीसेट करें / Reset User Password</h3><button class="modal-x" onclick="closeModal('resetPwdModal')">&times;</button></div>
+    <div class="modal-body">
+      <div id="resetPwdAlert"></div>
+      <p style="font-size:.85rem;color:#555;margin-bottom:10px;">उपयोगकर्ता: <b id="resetPwdUserLabel"></b></p>
+      <div class="f-group"><label>नया पासवर्ड / New Password *</label><input type="password" class="f-ctrl" id="rpNew1" placeholder="Min 6 chars"></div>
+      <div class="f-group"><label>नया पासवर्ड दोबारा / Confirm New Password *</label><input type="password" class="f-ctrl" id="rpNew2" placeholder="Re-enter new password"></div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn btn-s" onclick="closeModal('resetPwdModal')">Cancel</button>
+      <button class="btn btn-p" onclick="submitResetPwd()"><i class="fas fa-key"></i> रीसेट करें</button>
     </div>
   </div>
 </div>
@@ -2189,7 +2222,7 @@ function renderUsersTable(){
   const cnt=document.getElementById('userCount');if(cnt)cnt.textContent=`(${users.length})`;
   if(!users.length){tbody.innerHTML='<tr><td colspan="8" class="no-data">No users</td></tr>';return}
   const rc={admin:'role-adm',district:'role-dis',block:'role-blk',facility:'role-fac'};
-  tbody.innerHTML=users.map(u=>`<tr><td><strong>${u.name}</strong></td><td>${u.email}</td><td><span class="${rc[u.role]||'role-fac'}">${u.role}</span></td><td>${u.district||'-'}</td><td>${u.block||'-'}</td><td>${u.facility||'-'}</td><td><span class="status-${u.status||'active'}">${u.status||'active'}</span></td><td><button class="btn btn-o btn-sm" onclick="editUser('${u.id}')"><i class="fas fa-edit"></i></button> <button class="btn btn-r btn-sm" onclick="deleteUser('${u.id}','${u.name.replace(/'/g,'')}')"><i class="fas fa-trash"></i></button></td></tr>`).join('');
+  tbody.innerHTML=users.map(u=>`<tr><td><strong>${u.name}</strong></td><td>${u.email}</td><td><span class="${rc[u.role]||'role-fac'}">${u.role}</span></td><td>${u.district||'-'}</td><td>${u.block||'-'}</td><td>${u.facility||'-'}</td><td><span class="status-${u.status||'active'}">${u.status||'active'}</span></td><td><button class="btn btn-o btn-sm" onclick="editUser('${u.id}')"><i class="fas fa-edit"></i></button> <button class="btn btn-o btn-sm" title="Reset Password" onclick="openResetPwdModal('${u.id}','${u.name.replace(/'/g,'')}')"><i class="fas fa-key"></i></button> <button class="btn btn-r btn-sm" onclick="deleteUser('${u.id}','${u.name.replace(/'/g,'')}')"><i class="fas fa-trash"></i></button></td></tr>`).join('');
 }
 function renderFacilitiesTable(){
   const facs=DB.getFacilities();const tbody=document.getElementById('facTbody');if(!tbody)return;
@@ -2251,6 +2284,64 @@ function saveUser(){
   editUserId=null;
 }
 function deleteUser(id,name){const cu=DB.getCurrentUser();if(cu&&cu.id===id){showAlert('adminAlert','Cannot delete your own account','al-d');return}if(!confirm(`Delete user "${name}"?`))return;DB.saveUsers(DB.getUsers().filter(u=>u.id!==id));renderUsersTable();showAlert('adminAlert','User deleted','al-w')}
+
+// ============================================================
+// PASSWORD MANAGEMENT — self change (any user) + admin reset (any user)
+// इनमें से कोई भी फ़ंक्शन users/facilities/assessments के किसी और फ़ील्ड को नहीं छूता,
+// सिर्फ़ लक्षित उपयोगकर्ता के 'pwd' फ़ील्ड को अपडेट करता है — बाकी डेटा पूरी तरह अप्रभावित रहता है।
+// ============================================================
+function openChangePwdModal(){
+  document.getElementById('cpOld').value='';
+  document.getElementById('cpNew1').value='';
+  document.getElementById('cpNew2').value='';
+  document.getElementById('changePwdAlert').innerHTML='';
+  document.getElementById('changePwdModal').classList.remove('hidden');
+}
+function submitChangePwd(){
+  const cu=DB.getCurrentUser();
+  if(!cu){showAlert('changePwdAlert','Session expired — please login again','al-d');return}
+  const oldPwd=document.getElementById('cpOld').value;
+  const n1=document.getElementById('cpNew1').value;
+  const n2=document.getElementById('cpNew2').value;
+  if(!oldPwd||!n1||!n2){showAlert('changePwdAlert','सभी फ़ील्ड भरें / Fill all fields','al-d');return}
+  if(n1.length<6){showAlert('changePwdAlert','नया पासवर्ड कम से कम 6 अक्षर का होना चाहिए','al-d');return}
+  if(n1!==n2){showAlert('changePwdAlert','दोनों नए पासवर्ड मेल नहीं खाते','al-d');return}
+  const users=DB.getUsers();
+  const idx=users.findIndex(u=>u.id===cu.id);
+  if(idx===-1){showAlert('changePwdAlert','User not found','al-d');return}
+  if(users[idx].pwd!==oldPwd){showAlert('changePwdAlert','वर्तमान पासवर्ड ग़लत है / Current password incorrect','al-d');return}
+  users[idx]={...users[idx],pwd:n1};
+  DB.saveUsers(users);
+  DB.setCurrentUser({...cu,pwd:n1});
+  showAlert('changePwdAlert','✅ पासवर्ड सफलतापूर्वक बदल दिया गया','al-s');
+  setTimeout(()=>closeModal('changePwdModal'),1200);
+}
+
+let resetPwdUserId=null;
+function openResetPwdModal(userId,userName){
+  resetPwdUserId=userId;
+  document.getElementById('resetPwdUserLabel').textContent=userName;
+  document.getElementById('rpNew1').value='';
+  document.getElementById('rpNew2').value='';
+  document.getElementById('resetPwdAlert').innerHTML='';
+  document.getElementById('resetPwdModal').classList.remove('hidden');
+}
+function submitResetPwd(){
+  if(!resetPwdUserId)return;
+  const n1=document.getElementById('rpNew1').value;
+  const n2=document.getElementById('rpNew2').value;
+  if(!n1||!n2){showAlert('resetPwdAlert','दोनों फ़ील्ड भरें / Fill both fields','al-d');return}
+  if(n1.length<6){showAlert('resetPwdAlert','पासवर्ड कम से कम 6 अक्षर का होना चाहिए','al-d');return}
+  if(n1!==n2){showAlert('resetPwdAlert','दोनों पासवर्ड मेल नहीं खाते','al-d');return}
+  const users=DB.getUsers();
+  const idx=users.findIndex(u=>u.id===resetPwdUserId);
+  if(idx===-1){showAlert('resetPwdAlert','User not found','al-d');return}
+  users[idx]={...users[idx],pwd:n1};
+  DB.saveUsers(users);
+  showAlert('resetPwdAlert','✅ पासवर्ड सफलतापूर्वक रीसेट किया गया','al-s');
+  renderUsersTable();
+  setTimeout(()=>{closeModal('resetPwdModal');resetPwdUserId=null;},1200);
+}
 
 let editFacId=null;
 function openFacModal(id=null){
