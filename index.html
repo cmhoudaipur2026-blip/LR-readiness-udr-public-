@@ -333,21 +333,6 @@ tbody tr:hover{background:#fafafa}
       <p>District Udaipur — National Health Mission</p>
     </div>
     <div class="login-divider"></div>
-    <div class="demo-accounts">
-      <h4><i class="fas fa-info-circle"></i> Quick Login — Click to fill:</h4>
-      <button class="demo-btn" onclick="fillDemo('admin@lrapp.in','Admin@123')">
-        <span>👑 System Admin</span><span>Full access</span>
-      </button>
-      <button class="demo-btn" onclick="fillDemo('district@lrapp.in','District@123')">
-        <span>🏛️ CMHO / District Officer</span><span>View district + Assess</span>
-      </button>
-      <button class="demo-btn" onclick="fillDemo('block@lrapp.in','Block@123')">
-        <span>🏢 Block Officer</span><span>View block + Assess</span>
-      </button>
-      <button class="demo-btn" onclick="fillDemo('facility@lrapp.in','Facility@123')">
-        <span>🏥 Facility User</span><span>Own facility + Assess</span>
-      </button>
-    </div>
     <div id="loginAlert"></div>
     <div class="f-group mb-15">
       <label><i class="fas fa-envelope"></i> Email Address</label>
@@ -757,6 +742,7 @@ tbody tr:hover{background:#fafafa}
       <div class="data-acts">
         <div class="act-card"><i class="fas fa-download"></i><h4>Export All Data</h4><p>Download all assessment data as CSV</p><button class="btn btn-g" onclick="exportAllData()">Export CSV</button></div>
         <div class="act-card"><i class="fas fa-copy"></i><h4>Copy Assessment</h4><p>Duplicate an assessment to another facility</p><button class="btn btn-i" onclick="showCopyPrompt()">Copy Data</button></div>
+        <div class="act-card dng"><i class="fas fa-broom"></i><h4>Remove Demo/Sample Data</h4><p>पहले से बने डमी users (admin/district/block/facility@lrapp.in) व नमूना असेस्मन्ट (PHC Balicha, PHC Mavli, CHC Mavli, CHC Girwa, SDH Salumber, DH Udaipur) हटाएं — असली facilities की सूची अप्रभावित रहेगी</p><button class="btn btn-r" onclick="removeDemoData()">डमी डेटा हटाएं</button></div>
         <div class="act-card dng"><i class="fas fa-trash-alt"></i><h4>Delete All Records</h4><p>Permanently delete all assessment data</p><button class="btn btn-r" onclick="deleteAllRecords()">Delete All</button></div>
       </div>
       <div class="adm-card">
@@ -1230,23 +1216,9 @@ document.getElementById('lightbox').addEventListener('click',function(e){if(e.ta
 // SEED DATA
 // ============================================================
 function seedData(){
-  if(DB.getUsers().length>0)return;
-  DB.saveUsers([
-    {id:'u1',name:'System Administrator',email:'admin@lrapp.in',pwd:'Admin@123',role:'admin',district:'Udaipur',block:'',facility:'',status:'active'},
-    {id:'u2',name:'CMHO Udaipur',email:'district@lrapp.in',pwd:'District@123',role:'district',district:'Udaipur',block:'',facility:'',status:'active'},
-    {id:'u3',name:'Block Officer Girwa',email:'block@lrapp.in',pwd:'Block@123',role:'block',district:'Udaipur',block:'Girwa',facility:'',status:'active'},
-    {id:'u4',name:'Facility Incharge PHC Balicha',email:'facility@lrapp.in',pwd:'Facility@123',role:'facility',district:'Udaipur',block:'Girwa',facility:'PHC Balicha',status:'active'}
-  ]);
-  const facs=[
-    {id:'f1',name:'PHC Balicha',type:'PHC',block:'Girwa',district:'Udaipur'},
-    {id:'f2',name:'CHC Girwa',type:'CHC',block:'Girwa',district:'Udaipur'},
-    {id:'f3',name:'PHC Mavli',type:'PHC',block:'Mavli',district:'Udaipur'},
-    {id:'f4',name:'CHC Mavli',type:'CHC',block:'Mavli',district:'Udaipur'},
-    {id:'f5',name:'SDH Salumber',type:'SDH',block:'Salumber',district:'Udaipur'},
-    {id:'f6',name:'DH Udaipur',type:'DH',block:'Sadar',district:'Udaipur'}
-  ];
-  DB.saveFacilities(facs);
-  if(DB.getAssessments().length===0)DB.saveAssessments(generateSampleAssessments(facs));
+  // डेमो/नमूना डेटा को पहले हटाया जा चुका है — अब यह फ़ंक्शन जान-बूझकर कुछ नहीं करता,
+  // ताकि डमी users/facilities/assessments भविष्य में दोबारा अपने-आप न बन सकें।
+  return;
 }
 
 function rnd(a){return a[Math.floor(Math.random()*a.length)]}
@@ -2518,6 +2490,21 @@ function deleteAllRecords(){
   if(!confirm('⚠️ DELETE ALL records?'))return;if(!confirm('Final confirmation — click OK to proceed.'))return;
   DB.getAssessments().forEach(a=>PhotoDB.delete(a.id));
   DB.saveAssessments([]);renderDataTable();loadDashboard();showAlert('adminAlert','All records deleted','al-w');
+}
+const DEMO_USER_EMAILS=['admin@lrapp.in','district@lrapp.in','block@lrapp.in','facility@lrapp.in'];
+const DEMO_ASSESSMENT_FACILITIES=['PHC Balicha','PHC Mavli','CHC Mavli','CHC Girwa','SDH Salumber','DH Udaipur'];
+function removeDemoData(){
+  const cu=DB.getCurrentUser();
+  const demoUsers=DB.getUsers().filter(u=>DEMO_USER_EMAILS.includes(u.email));
+  const demoAssessments=DB.getAssessments().filter(a=>DEMO_ASSESSMENT_FACILITIES.includes(a.facilityName));
+  if(!demoUsers.length&&!demoAssessments.length){showAlert('adminAlert','कोई डमी डेटा नहीं मिला — पहले से साफ़ है।','al-i');return}
+  if(demoUsers.some(u=>cu&&u.id===cu.id)){showAlert('adminAlert','आप अभी एक डमी अकाउंट से लॉग-इन हैं — कृपया पहले किसी असली admin अकाउंट से लॉगिन करें।','al-d');return}
+  if(!confirm(`यह ${demoUsers.length} डमी users और ${demoAssessments.length} नमूना असेस्मन्ट स्थायी रूप से हटा देगा (असली facilities की सूची अप्रभावित रहेगी)। जारी रखें?`))return;
+  demoAssessments.forEach(a=>PhotoDB.delete(a.id));
+  DB.saveAssessments(DB.getAssessments().filter(a=>!DEMO_ASSESSMENT_FACILITIES.includes(a.facilityName)));
+  DB.saveUsers(DB.getUsers().filter(u=>!DEMO_USER_EMAILS.includes(u.email)));
+  renderDataTable();renderUsersTable();loadDashboard();
+  showAlert('adminAlert',`✅ ${demoUsers.length} डमी users व ${demoAssessments.length} नमूना असेस्मन्ट हटा दिए गए।`,'al-s');
 }
 function copyAssessment(id){
   const newFac=prompt('Enter the facility name to copy this assessment to:');
